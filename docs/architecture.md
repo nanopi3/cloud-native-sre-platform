@@ -1,5 +1,19 @@
 # Design notes
 
+```mermaid
+flowchart LR
+    W[Python probes] --> K[Kafka]
+    A[Optional ingestion API] --> K
+    K --> C[Consumer]
+    C --> E[Elasticsearch]
+    C --> S[File or Ceph RGW archive]
+    W -. metrics .-> P[Prometheus]
+    C -. metrics .-> P
+    A -. metrics .-> P
+    P --> G[Grafana]
+```
+
+
 ## Event contract
 
 One event represents an HTTP request measured from a worker to a configured target. A sample payload:

@@ -1,87 +1,69 @@
-# Cloud-native SRE platform
+# Cloud-native SRE tooling
 
-A small network telemetry lab. It sends HTTP probe results through Kafka, indexes them in Elasticsearch and keeps the original events in an archive. Prometheus collects operational metrics; Grafana displays probe health and processing behaviour. The same application can run locally or on Kubernetes, with a Ceph-backed archive in the latter case.
+Lab consisting of various components to probe over HTTP via a worker, publish these to Kafka, index into Elasticsearch, and store all events to an archive. Various system metrics would be available from Prometheus, and a range of information about probes and subsequent processing is plotted by Grafana. All of this can be run on the local machine or deployed to any suitable form of Kubernetes, using Ceph for the archive.
 
-```mermaid
-flowchart LR
-    W[Python probes] --> K[Kafka]
-    A[Optional ingestion API] --> K
-    K --> C[Consumer]
-    C --> E[Elasticsearch]
-    C --> S[File or Ceph RGW archive]
-    W -. metrics .-> P[Prometheus]
-    C -. metrics .-> P
-    A -. metrics .-> P
-    P --> G[Grafana]
-```
+An optional single node and volume can be created on Hetzner Cloud using Terraform. Various aspects of the Kubernetes deployment are managed via Git using ArgoCD. Various failures may be induced under controlled conditions, as described under chaos/. As the name suggests, this should be run on only one node, and there is no redundancy.
+## Run on local machine
 
-Terraform defines an optional Hetzner Cloud node and an optional dedicated volume. Argo CD reconciles Kubernetes configuration from Git. The `chaos/` directory contains scoped fault experiments. This is a single-node engineering lab, not a production or high-availability deployment.
-
-## Local run
-
-Requirements: Docker Engine and Compose v2, about 6–8 GB free RAM and 20 GB free disk. Elasticsearch may require `sudo sysctl -w vm.max_map_count=262144` on Linux. Keep all ports on loopback. Images and Python packages are downloaded on the first build.
+Requires Docker with the compose plugin. Approximately 6-8GB of memory, 20GB of disk space. May be necessary to increase vm.max_map_count to at least 262144 with sudo, for Elasticsearch. All ports should listen only on 127.0.0.1. Various container images and other dependencies will be fetched as required during initial startup.
 
 ```sh
 make up
 make smoke
 ```
 
-The default worker probes an internal HTTP endpoint. No external service or account is needed. Allow a few minutes for the broker and search engine to initialize.
+The out-of-the-box configuration will probe URLs served within the system itself, so nothing else is required. Expect it to take several minutes before all components, especially Kafka and Elasticsearch, are ready.
 
-| Component | Local URL |
+| Component | URL |
 | --- | --- |
 | API | http://127.0.0.1:8080/docs |
 | Elasticsearch | http://127.0.0.1:9200 |
 | Prometheus | http://127.0.0.1:9090 |
-| Grafana | http://127.0.0.1:3000 |
+| Grafana | http://127.0.0.1:3000 (admin / local-demo-only) |
 
-Grafana uses `admin` / `local-demo-only` by default; change `GRAFANA_PASSWORD` before the first startup. Select the **Network telemetry** dashboard. Prometheus evaluates seven sample alert rules; no notification receiver is configured.
+Password can and should be changed via GRAFANA_PASSWORD prior to initial start-up. There is a pre-defined dashboard "Network telemetry". Various, currently 7, trivial alerts are defined against Prometheus data, but no alert notification mechanism.
 
+Events can be viewed directly with, for example:
 ```sh
 curl -s http://127.0.0.1:9200/network-events/_search?pretty
-# Raw records:
+```
+and in the archive:
+```sh
 docker compose exec consumer ls /archive
+```
+Shut down with:
+```sh
 make down
 ```
+which leaves all volumes intact. docker compose down -v removes all volumes created by this system, that is, all data; it should therefore only be used with care.
+## Deploy to Kubernetes and optionally to the cloud
 
-`make down` preserves volumes. `docker compose down -v` deletes the lab's volumes and data. Do not use it for routine shutdown.
+Various notes on running with Kubernetes locally, creating cloud nodes, setting up Ceph via Rook, and aspects of GitOps. By default this would use a simple volume (PVC) to store the archive, whereas the addition of Ceph would use Object storage, and associated user and password, created and managed by Rook. It is assumed there will be at least one spare block device available. At least 16GB RAM seems appropriate for a cloud node, although this is in no way definitive. Obvious costs will be incurred for resources created.
+## Failures
 
-## Kubernetes and cloud
+Notes on causing various failures, principally to the consumer, observing reconciliation, and returning workers to normal operation. These should be self-explanatory and only carried out on an appropriate throw-away system. In particular, no replication of any kind is set up for Kafka or Ceph, so these should not be regarded as indicative of behaviour in any more robust system.
+## Unit tests, CI
 
-See [deployment notes](docs/deployment.md) for local Kubernetes, Terraform, Rook-Ceph and GitOps. The base uses a filesystem PVC; the Ceph overlay uses a real Rook object bucket and its generated credentials. The Ceph deployment needs an unused raw block device. A 16 GB node is a starting point, not a guaranteed minimum. The cloud profile incurs charges.
-
-## Reliability experiments
-
-See [runbook](docs/reliability.md) for consumer interruption, reconciliation and worker recovery. All experiments are restricted to a disposable lab. Kafka and Ceph are configured without replication here; do not use their failure as evidence of high availability.
-
-## Tests
-
+Create a Python environment, install prerequisites and run:
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-pip install -r requirements-dev.txt
 make test
 ```
+There are various tests of message schemas, making probes, authorisation to publish to Kafka, continuation following failure part way through archiving and indexing an event. Further targets under CI include running under Compose as above, checking rendered manifests, and some checks of Terraform. Publishing images would be run manually as required.
+## Caveats
 
-Unit tests cover schema validation, HTTP probes, ingestion authentication and offset handling after partial persistence failure. The CI workflow also defines a Compose smoke test, manifest rendering and Terraform validation. The image publication workflow is manual.
+Events may fail to publish to Kafka, although this would be evident from logs. There is no attempt to queue such events for subsequent retry. Consumers may receive some events more than once. All events have a unique ID, so re-archiving and re-indexing is idempotent.
+Any invalid event received from Kafka would be logged and ignored, that is, there is no error queue. The "age" of an event reflects time taken to complete all action following it being issued by the worker.
+Failure while writing to the archive and index could result in inconsistency between them, although repeated attempts would complete any outstanding operations. No attempt is made to make these atomically consistent.
+All URLs to be probed in the example configuration are simple unencrypted HTTP, there is no authorisation mechanism for publishing to Kafka, all security features of Elasticsearch are switched off, and so on. It is essential that access to all components of this system is tightly controlled and it would be wholly inappropriate to make any interface available to third parties. Suitable mechanisms, including secrets and encryption, would need to be introduced.
+No mechanism to limit disk space consumed by archived events and by Elasticsearch. Events will remain in Kafka for only 24 hours, and Prometheus data for only 2 days. Appropriate monitoring is necessary and the whole system should be decommissioned as soon as no longer required.
+The provision of a single node in the cloud, and related Ceph configuration of replication over 1 drive only, are all expected to result in poor availability in return for lower cost. Nothing should be read into any performance measurements, and obviously no SLA or similar.
 
-## Scope and limitations
+Further description of messages exchanged and rationale for various features and omissions.
+A range of checks and measurements under various conditions can be found under Test results. Various deployments, in particular involving Ceph and cloud resources, have not actually been tried.
+## Outstanding
 
-- Kafka delivery is acknowledged by the producer, but a failed probe publication is logged and not durably spooled. Consumer delivery is at least once. Deterministic event IDs allow archive and index writes to be repeated without creating additional records.
-- Malformed broker messages are logged and skipped. There is no dead-letter topic. Event age measures processing delay, not Kafka offset lag.
-- The archive and index are not transactional; retrying can repair partial writes. No distributed transaction is attempted.
-- Demo endpoints use plain HTTP, Kafka has no authentication, and Elasticsearch security is disabled. Keep the lab isolated; never expose it as a public service. Use a real secret and TLS if accepting data from other systems.
-- No automatic disk cleanup for Elasticsearch or archive data is implemented. Kafka retention is 24 hours and Prometheus retention is two days. Watch disk usage and tear down the lab when finished.
-- The single-node cloud profile and Ceph replication factor of one deliberately trade resilience for cost. No SLA, benchmark result or production claim is implied.
-
-See [architecture and decisions](docs/architecture.md) for the event contract and trade-offs.
-
-Validation is documented in [test results](docs/test-results.md). Kubernetes, Ceph and cloud provisioning remain unverified at runtime.
-
-### Work still to verify or implement
-
-- Run Ceph, K3s, Argo CD, GitOps drift reconciliation and Kubernetes fault experiments in an explicitly authorized disposable cluster. The Rook configuration has not been tested against actual devices.
-- Remediate or assess the high and critical base-image findings recorded in the test results, then rescan.
-- Automate the consumer-stop/restart offset-and-event-ID recovery experiment; the experiment recorded in the test results was performed manually.
-- Add Elasticsearch retention, a durable producer spool, automated image scanning and an exporter for actual Kafka consumer offset lag. Event processing age is not consumer lag.
-- Extend and validate network policies, resource alerts and Kubernetes probes for all services. The demo must remain isolated; its default security settings are not suitable for public deployment.
+Various tests, in particular involving Ceph, on a suitable K3s installation, including ArgoCD response to out-of-band changes, and other failure modes, to be carried out on appropriate cluster. No tests directly against available block devices with the current Rook parameters.
+Investigate and fix, or justify, various high and critical issues reported on underlying images, re-run scans.
+Consumer failures and subsequent restart, to check offsets and event IDs, currently only manually as described under Test results, to be automated.
+Mechanisms to restrict data retained by Elasticsearch; queue events pending successful transfer to Kafka; periodic scan of deployed images; monitoring of actual offsets of Kafka consumers. Note difference between the latter and event age.
+Further appropriate restrictions on inter-communication between components, monitoring and alerts on resources available to processes, and health checks within Kubernetes. Emphasised again that all manner of checks would be needed before exposing any interface, and that many parameters are set purely for ease of demonstration.
