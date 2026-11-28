@@ -1,0 +1,6 @@
+fastapi==0.165.0
+uvicorn==0.34.2
+confluent-kafka==2.10.0
+prometheus-client==0.22.1
+requests==2.34.2
+boto3==1.38.46

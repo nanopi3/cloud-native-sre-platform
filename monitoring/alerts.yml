@@ -1,0 +1,37 @@
+groups:
+  - name: telemetry
+    rules:
+      - alert: TelemetryTargetDown
+        expr: up == 0
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: 'Metrics target unavailable: {{ $labels.job }}'}
+      - alert: ProbeSuccessBelowSLO
+        expr: (sum(increase(telemetry_probes_total{result="ok"}[5m])) / clamp_min(sum(increase(telemetry_probes_total[5m])), 1) < 0.99) and (sum(increase(telemetry_probes_total[5m])) > 0)
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: 'Probe success below 99% (5 minute window)'}
+      - alert: ConsumerWriteErrors
+        expr: sum(increase(telemetry_consumer_events_total{result="error"}[5m])) > 0
+        labels: {severity: warning}
+        annotations: {summary: 'Consumer persistence or offset commit failed'}
+      - alert: MissingTelemetry
+        expr: absent(telemetry_probes_total)
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: 'No probe telemetry is being scraped'}
+      - alert: ConsumerStalled
+        expr: (sum(increase(telemetry_probes_total[5m])) > 0) and (sum(increase(telemetry_consumer_events_total{result="ok"}[5m])) == 0)
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: 'Probes continue but the consumer has not processed events'}
+      - alert: PublishFailures
+        expr: sum(increase(telemetry_publish_total{result="error"}[5m])) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: 'Kafka publication attempts failed'}
+      - alert: ElevatedProbeLatency
+        expr: histogram_quantile(0.95, sum by (le) (rate(telemetry_probe_latency_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: 'Probe p95 latency exceeds one second'}

@@ -1,0 +1,6 @@
+# Replace the documentation-only IP with your own trusted public IP/CIDR.
+admin_cidr = "203.0.113.10/32"
+ssh_public_key_path = "~/.ssh/id_ed25519.pub"
+server_type = "cx43"
+location = "<choose-a-hetzner-location>"
+ceph_disk_gb = 50

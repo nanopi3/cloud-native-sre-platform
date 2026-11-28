@@ -1,0 +1,8 @@
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: telemetry-archive
+  namespace: telemetry
+spec:
+  generateBucketName: telemetry-archive
+  storageClassName: telemetry-object-store
