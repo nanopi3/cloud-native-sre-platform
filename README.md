@@ -3,6 +3,21 @@
 Lab consisting of various components to probe over HTTP via a worker, publish these to Kafka, index into Elasticsearch, and store all events to an archive. Various system metrics would be available from Prometheus, and a range of information about probes and subsequent processing is plotted by Grafana. All of this can be run on the local machine or deployed to any suitable form of Kubernetes, using Ceph for the archive.
 
 An optional single node and volume can be created on Hetzner Cloud using Terraform. Various aspects of the Kubernetes deployment are managed via Git using ArgoCD. Various failures may be induced under controlled conditions, as described under chaos/. As the name suggests, this should be run on only one node, and there is no redundancy.
+## Architecture
+
+```mermaid
+flowchart LR
+    W[Python probes] --> K[Kafka]
+    A[Optional ingestion API] --> K
+    K --> C[Consumer]
+    C --> E[Elasticsearch]
+    C --> S[File or Ceph RGW archive]
+    W -. metrics .-> P[Prometheus]
+    C -. metrics .-> P
+    A -. metrics .-> P
+    P --> G[Grafana]
+```
+
 ## Run on local machine
 
 Requires Docker with the compose plugin. Approximately 6-8GB of memory, 20GB of disk space. May be necessary to increase vm.max_map_count to at least 262144 with sudo, for Elasticsearch. All ports should listen only on 127.0.0.1. Various container images and other dependencies will be fetched as required during initial startup.
